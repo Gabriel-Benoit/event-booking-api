@@ -88,7 +88,9 @@ def import_records(users, events, bookings):
 
     users_created = 0
     for user_id, sample in sorted(users.items()):
-        user, created = User.objects.get_or_create(pk=user_id, defaults={"name": sample.name, "email": sample.email})
+        user, created = User.objects.select_for_update(no_key=True).get_or_create(
+            pk=user_id, defaults={"name": sample.name, "email": sample.email}
+        )
         users_created += created
         missing_fields = []
         for field in ("name", "email"):

@@ -19,6 +19,8 @@ class ConfirmedBookingAlreadyExists(Exception):
 @transaction.atomic
 def reserve_seats(*, event_id: int, user_id: str, quantity: int) -> Booking:
     event = Event.objects.select_for_update().get(pk=event_id)
+    # Keep the account available until this reservation commits.
+    user = User.objects.select_for_update(no_key=True).get(pk=user_id)
     confirmed_bookings = Booking.objects.filter(event=event, status=BookingStatus.CONFIRMED)
     if confirmed_bookings.filter(user_id=user_id).exists():
         raise ConfirmedBookingAlreadyExists
@@ -28,7 +30,6 @@ def reserve_seats(*, event_id: int, user_id: str, quantity: int) -> Booking:
     if quantity > available_seats:
         raise InsufficientCapacity(available_seats)
 
-    user, _ = User.objects.get_or_create(pk=user_id)
     return Booking.objects.create(event=event, user=user, quantity=quantity)
 
 

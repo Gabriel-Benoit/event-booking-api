@@ -28,14 +28,21 @@ Expected response is `{"status":"ok"}`. This endpoint checks that the API proces
 
 | Request | Inputs | Success |
 | --- | --- | --- |
+| `POST /api/users/` | JSON with `id` and optional `name` and `email` | `201` with the user |
+| `GET /api/users/` | | `200` with all users, sorted by ID |
+| `GET /api/users/{id}/` | | `200` with the user |
+| `PUT /api/users/{id}/` or `PATCH /api/users/{id}/` | JSON with `name` and/or `email` | `200` with the updated user |
+| `DELETE /api/users/{id}/` | | `204` |
 | `POST /api/events/` | JSON with `name`, `starts_at` and `capacity` | `201` with the event |
 | `POST /api/events/{event_id}/bookings/` | `X-User-Id` header and JSON with `quantity` | `201` with a `CONFIRMED` booking |
 | `GET /api/me/bookings/` | `X-User-Id` header and optional `page` query parameter | `200` with 20 bookings per page, newest first |
 | `POST /api/me/bookings/{booking_id}/cancel/` | `X-User-Id` header | `200` with the `CANCELLED` booking |
 
-Use a case-sensitive `X-User-Id` of 1 to 64 ASCII letters, digits, hyphens or underscores. The header identifies the caller for this exercise. Send event dates as ISO 8601 date-times with an explicit time zone. Responses use UTC. Capacity and quantity must be positive JSON integers.
+User IDs are case-sensitive and use 1 to 64 ASCII letters, digits, hyphens or underscores. An ID is fixed after creation. Invalid input and duplicate user IDs return `400`. A user with any booking history, including cancelled bookings, cannot be deleted. Deleting that user returns `409` with `{"code":"user_has_bookings"}`.
 
-Each booking belongs to an `account.User` and an event. The first successful booking for a new `X-User-Id` creates its account using that ID. A caller with no bookings receives an empty history.
+Create or import users before making booking requests. The `X-User-Id` header identifies the caller for this exercise. Booking creation, history and cancellation return `400` for a missing or malformed header and `404` for an unknown caller. An existing user with no bookings receives an empty history.
+
+Send event dates as ISO 8601 date-times with an explicit time zone. Responses use UTC. Capacity and quantity must be positive JSON integers.
 
 A reservation for an unknown event returns `404`. If the caller already has a `CONFIRMED` booking for that event, a new booking request returns `409` with `code: confirmed_booking_already_exists`. A reservation that exceeds the number of available seats returns `409` with `code: insufficient_capacity` and `available_seats`. History entries include `event_name` and `event_starts_at`.
 
@@ -43,26 +50,30 @@ Cancellation releases every seat in the booking and keeps the entry in the user'
 
 ### Try the API
 
-Import [the Postman collection](event-booking-api.postman_collection.json) and run it against `http://localhost:8000`. It creates an event, books seats, checks both booking conflicts, cancels the booking, rebooks the released seats and checks the user's history. Adjust `base_url` in the collection variables if you changed `DJANGO_PORT`.
+Import [the Postman collection](event-booking-api.postman_collection.json) and run it against `http://localhost:8000`. It creates an event, verifies that unknown users cannot book, creates two users, then tests booking, conflicts, cancellation, rebooking and history. Adjust `base_url` in the collection variables if you changed `DJANGO_PORT`.
 
 The following examples use a shell with POSIX quoting. Use the returned event `id` in the booking URL and the returned booking `id` in the cancellation URL.
 
 ```sh
+curl -X POST http://localhost:8000/api/users/ \
+  -H 'Content-Type: application/json' \
+  -d '{"id":"demo-user","name":"Alex Morgan"}'
+
 curl -X POST http://localhost:8000/api/events/ \
   -H 'Content-Type: application/json' \
   -d '{"name":"Workshop","starts_at":"2099-06-15T18:00:00Z","capacity":3}'
 
 curl -X POST http://localhost:8000/api/events/1/bookings/ \
-  -H 'Content-Type: application/json' -H 'X-User-Id: usr-01' \
+  -H 'Content-Type: application/json' -H 'X-User-Id: demo-user' \
   -d '{"quantity":2}'
 
 curl -X POST http://localhost:8000/api/me/bookings/1/cancel/ \
-  -H 'X-User-Id: usr-01'
+  -H 'X-User-Id: demo-user'
 
-curl -H 'X-User-Id: usr-01' http://localhost:8000/api/me/bookings/
+curl -H 'X-User-Id: demo-user' http://localhost:8000/api/me/bookings/
 ```
 
-Before cancellation, submitting the booking request a second time returns `409` with `{"code":"confirmed_booking_already_exists"}`. The same request from a different user returns `409` with `{"code":"insufficient_capacity","available_seats":1}`.
+Before cancellation, submitting the booking request a second time returns `409` with `{"code":"confirmed_booking_already_exists"}`. The same request from a different registered user returns `409` with `{"code":"insufficient_capacity","available_seats":1}`.
 
 ### Capacity under concurrent requests
 

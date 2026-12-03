@@ -18,7 +18,7 @@ USER_HEADERS = {"X-User-Id": "usr-01"}
 class BookingAPITests(APITestCase):
     @classmethod
     def setUpTestData(cls):
-        User.objects.bulk_create([User(id="usr-01"), User(id="usr-02")])
+        User.objects.bulk_create([User(id="usr-01"), User(id="usr-02"), User(id="usr-03")])
         cls.event = Event.objects.create(name="Workshop", starts_at=EVENT_START, capacity=3)
         cls.booking_url = reverse("booking-create", args=[cls.event.pk])
         cls.history_url = reverse("my-bookings")
@@ -108,19 +108,28 @@ class BookingAPITests(APITestCase):
         self.assertEqual(response.status_code, 404)
         self.assertFalse(Booking.objects.exists())
 
-    def test_booking_creates_an_account_for_a_new_header_identity(self):
+    def test_booking_endpoints_reject_unknown_users(self):
         headers = {"X-User-Id": "new-user"}
-        history = self.client.get(self.history_url, headers=headers)
-        rejected = self.client.post(self.booking_url, {"quantity": 4}, format="json", headers=headers)
-        self.assertEqual(history.data["results"], [])
-        self.assertEqual(rejected.status_code, 409)
-        self.assertFalse(User.objects.filter(pk="new-user").exists())
+        existing_booking = Booking.objects.create(event=self.event, user_id="usr-01", quantity=1)
+        cancellation_url = reverse("booking-cancel", args=[existing_booking.pk])
 
-        created = self.client.post(self.booking_url, {"quantity": 1}, format="json", headers=headers)
-        self.assertEqual(created.status_code, 201)
-        user = User.objects.get(pk="new-user")
-        booking = user.bookings.get(pk=created.data["id"])
-        self.assertEqual(booking.event_id, self.event.pk)
+        booking = self.client.post(self.booking_url, {"quantity": 1}, format="json", headers=headers)
+        history = self.client.get(self.history_url, headers=headers)
+        cancellation = self.client.post(cancellation_url, headers=headers)
+
+        for response in (booking, history, cancellation):
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.data, {"detail": "User not found."})
+        self.assertFalse(User.objects.filter(pk="new-user").exists())
+        self.assertEqual(Booking.objects.count(), 1)
+        existing_booking.refresh_from_db()
+        self.assertEqual(existing_booking.status, BookingStatus.CONFIRMED)
+
+    def test_existing_user_without_bookings_has_an_empty_history(self):
+        history = self.client.get(self.history_url, headers=USER_HEADERS)
+
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual(history.data["results"], [])
 
     def test_cancelled_bookings_release_capacity_and_excess_demand_writes_nothing(self):
         Booking.objects.create(event=self.event, user_id="usr-01", quantity=3, status=BookingStatus.CANCELLED)
@@ -220,6 +229,9 @@ class BookingAPITests(APITestCase):
 
 
 class BookingConcurrencyTests(APITransactionTestCase):
+    def setUp(self):
+        User.objects.bulk_create([User(id="usr-01"), User(id="usr-02")])
+
     @staticmethod
     def book_from_another_connection(booking_url, user_id):
         try:
@@ -240,7 +252,7 @@ class BookingConcurrencyTests(APITransactionTestCase):
                 if cursor.fetchone()[0]:
                     return
                 sleep(0.01)
-        self.fail("The pending request did not wait for the current transaction's event lock.")
+        self.fail("The pending request did not wait for the current transaction's lock.")
 
     def test_concurrent_requests_cannot_overbook_the_same_event(self):
         event = Event.objects.create(name="Workshop", starts_at=EVENT_START, capacity=3)
@@ -276,8 +288,7 @@ class BookingConcurrencyTests(APITransactionTestCase):
 
     def test_user_can_rebook_seats_released_by_their_concurrent_cancellation(self):
         event = Event.objects.create(name="Workshop", starts_at=EVENT_START, capacity=2)
-        user = User.objects.create(id="usr-01")
-        original = Booking.objects.create(event=event, user=user, quantity=2)
+        original = Booking.objects.create(event=event, user_id="usr-01", quantity=2)
         cancellation_url = reverse("booking-cancel", args=[original.pk])
         booking_url = reverse("booking-create", args=[event.pk])
 
@@ -285,10 +296,28 @@ class BookingConcurrencyTests(APITransactionTestCase):
             with transaction.atomic():
                 cancelled = self.client.post(cancellation_url, headers=USER_HEADERS)
                 self.assertEqual(cancelled.status_code, 200)
-                pending_booking = pool.submit(self.book_from_another_connection, booking_url, user.pk)
+                pending_booking = pool.submit(self.book_from_another_connection, booking_url, original.user_id)
                 self.assert_waits_for_current_transaction(pending_booking)
             replacement = pending_booking.result(timeout=5)
 
         self.assertEqual(replacement.status_code, 201)
         confirmed = Booking.objects.filter(event=event, status=BookingStatus.CONFIRMED)
         self.assertEqual(list(confirmed.values_list("id", "quantity")), [(replacement.data["id"], 2)])
+
+    def test_reservation_waits_for_a_concurrent_user_deletion(self):
+        event = Event.objects.create(name="Workshop", starts_at=EVENT_START, capacity=2)
+        booking_url = reverse("booking-create", args=[event.pk])
+        user_url = reverse("user-detail", args=["usr-01"])
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction.atomic():
+                deleted = self.client.delete(user_url)
+                self.assertEqual(deleted.status_code, 204)
+                pending_booking = pool.submit(self.book_from_another_connection, booking_url, "usr-01")
+                self.assert_waits_for_current_transaction(pending_booking)
+            booking = pending_booking.result(timeout=5)
+
+        self.assertEqual(booking.status_code, 404)
+        self.assertEqual(booking.data, {"detail": "User not found."})
+        self.assertFalse(Booking.objects.exists())
+        self.assertFalse(User.objects.filter(pk="usr-01").exists())

@@ -7,7 +7,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 
-from account.models import USER_ID_PATTERN
+from account.models import USER_ID_PATTERN, User
 
 from .models import Booking, Event
 from .serializers import BookingListSerializer, BookingRequestSerializer, BookingSerializer, EventSerializer
@@ -18,6 +18,13 @@ def get_user_id(request):
     user_id = request.headers.get("X-User-Id", "")
     if not re.fullmatch(USER_ID_PATTERN, user_id):
         raise ValidationError({"X-User-Id": "Use 1 to 64 ASCII letters, digits, hyphens or underscores."})
+    return user_id
+
+
+def get_existing_user_id(request):
+    user_id = get_user_id(request)
+    if not User.objects.filter(pk=user_id).exists():
+        raise NotFound("User not found.")
     return user_id
 
 
@@ -41,6 +48,8 @@ def create_booking(request, event_id):
         )
     except Event.DoesNotExist as error:
         raise NotFound("Event not found.") from error
+    except User.DoesNotExist as error:
+        raise NotFound("User not found.") from error
     except InsufficientCapacity as error:
         return Response(
             {"code": "insufficient_capacity", "available_seats": error.available_seats},
@@ -54,7 +63,7 @@ def create_booking(request, event_id):
 
 @api_view(["POST"])
 def cancel_my_booking(request, booking_id):
-    user_id = get_user_id(request)
+    user_id = get_existing_user_id(request)
     try:
         booking = cancel_booking(booking_id=booking_id, user_id=user_id)
     except Booking.DoesNotExist as error:
@@ -72,5 +81,5 @@ class MyBookingsView(generics.ListAPIView):
     pagination_class = BookingPagination
 
     def get_queryset(self):
-        user_id = get_user_id(self.request)
+        user_id = get_existing_user_id(self.request)
         return Booking.objects.filter(user_id=user_id).select_related("event").order_by("-created_at", "-id")

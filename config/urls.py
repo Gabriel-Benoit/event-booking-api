@@ -10,5 +10,6 @@ def health(request):
 
 urlpatterns = [
     path("api/health/", health, name="health"),
+    path("api/", include("account.urls")),
     path("api/", include("booking.urls")),
 ]
