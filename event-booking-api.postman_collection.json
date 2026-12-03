@@ -1,0 +1,627 @@
+{
+  "info": {
+    "name": "Event Booking API",
+    "description": "Run this collection in order against a local test instance. Set base_url if the API uses a different port. Each run generates two user IDs and creates an event and bookings in the target database. The requests cover the booking lifecycle, validation, ownership, conflicts and history pagination.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "user_id",
+      "value": "postman-demo",
+      "type": "string"
+    },
+    {
+      "key": "other_user_id",
+      "value": "postman-guest",
+      "type": "string"
+    },
+    {
+      "key": "event_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "booking_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "replacement_booking_id",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Check API health",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "url": "{{base_url}}/api/health/"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('API is healthy', function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(pm.response.json().status).to.equal('ok');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create a three-seat event",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": "{{base_url}}/api/events/",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Postman booking demo\",\n  \"starts_at\": \"2099-06-15T20:00:00+02:00\",\n  \"capacity\": 3\n}",
+          "options": { "raw": { "language": "json" } }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "const runId = pm.variables.replaceIn('{{$guid}}');",
+              "pm.collectionVariables.set('user_id', 'postman-demo-' + runId);",
+              "pm.collectionVariables.set('other_user_id', 'postman-guest-' + runId);",
+              "pm.collectionVariables.set('event_id', '');",
+              "pm.collectionVariables.set('booking_id', '');",
+              "pm.collectionVariables.set('replacement_booking_id', '');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Event created with three seats and its start time in UTC', function () {",
+              "    pm.response.to.have.status(201);",
+              "    const event = pm.response.json();",
+              "    pm.expect(Number.isInteger(event.id) && event.id > 0).to.equal(true);",
+              "    pm.expect(event.name).to.equal('Postman booking demo');",
+              "    pm.expect(event.starts_at).to.equal('2099-06-15T18:00:00Z');",
+              "    pm.expect(event.capacity).to.equal(3);",
+              "    pm.collectionVariables.set('event_id', String(event.id));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject invalid event fields",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": "{{base_url}}/api/events/",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \" \",\n  \"starts_at\": \"2099-06-15T18:00:00\",\n  \"capacity\": 0\n}",
+          "options": { "raw": { "language": "json" } }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Reject invalid event fields\", function () {",
+              "    pm.response.to.have.status(400);",
+              "    pm.expect(pm.response.json()).to.have.keys('name', 'starts_at', 'capacity');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject a booking without X-User-Id",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": "{{base_url}}/api/events/{{event_id}}/bookings/",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"quantity\": 1\n}",
+          "options": { "raw": { "language": "json" } }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Reject a booking without X-User-Id\", function () {",
+              "    pm.response.to.have.status(400);",
+              "    pm.expect(pm.response.json()).to.have.property('X-User-Id');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject a quantity of zero",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-User-Id", "value": "{{user_id}}" }
+        ],
+        "url": "{{base_url}}/api/events/{{event_id}}/bookings/",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"quantity\": 0\n}",
+          "options": { "raw": { "language": "json" } }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Reject a quantity of zero\", function () {",
+              "    pm.response.to.have.status(400);",
+              "    pm.expect(pm.response.json()).to.have.property('quantity');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject malformed booking JSON",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-User-Id", "value": "{{user_id}}" }
+        ],
+        "url": "{{base_url}}/api/events/{{event_id}}/bookings/",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"quantity\":",
+          "options": { "raw": { "language": "json" } }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Reject malformed booking JSON\", function () {",
+              "    pm.response.to.have.status(400);",
+              "    pm.expect(pm.response.json()).to.have.property('detail');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Return 404 for an unknown event",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-User-Id", "value": "{{user_id}}" }
+        ],
+        "url": "{{base_url}}/api/events/0/bookings/",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"quantity\": 1\n}",
+          "options": { "raw": { "language": "json" } }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Return 404 for an unknown event\", function () {",
+              "    pm.response.to.have.status(404);",
+              "    pm.expect(pm.response.json().detail).to.equal('Event not found.');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Book two seats",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-User-Id", "value": "{{user_id}}" }
+        ],
+        "url": "{{base_url}}/api/events/{{event_id}}/bookings/",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"quantity\": 2\n}",
+          "options": { "raw": { "language": "json" } }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Two seats are confirmed for the new event', function () {",
+              "    pm.response.to.have.status(201);",
+              "    const booking = pm.response.json();",
+              "    pm.expect(Number.isInteger(booking.id) && booking.id > 0).to.equal(true);",
+              "    pm.expect(String(booking.event_id)).to.equal(pm.collectionVariables.get('event_id'));",
+              "    pm.expect(booking.quantity).to.equal(2);",
+              "    pm.expect(booking.status).to.equal('CONFIRMED');",
+              "    pm.expect(booking.created_at).to.match(/Z$/);",
+              "    pm.collectionVariables.set('booking_id', String(booking.id));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject a second confirmed booking for the same user",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-User-Id", "value": "{{user_id}}" }
+        ],
+        "url": "{{base_url}}/api/events/{{event_id}}/bookings/",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"quantity\": 1\n}",
+          "options": { "raw": { "language": "json" } }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('The caller already has a confirmed booking', function () {",
+              "    pm.response.to.have.status(409);",
+              "    pm.expect(pm.response.json().code).to.equal('confirmed_booking_already_exists');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject two seats when only one remains",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-User-Id", "value": "{{other_user_id}}" }
+        ],
+        "url": "{{base_url}}/api/events/{{event_id}}/bookings/",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"quantity\": 2\n}",
+          "options": { "raw": { "language": "json" } }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Capacity conflict leaves one seat available', function () {",
+              "    pm.response.to.have.status(409);",
+              "    const error = pm.response.json();",
+              "    pm.expect(error.code).to.equal('insufficient_capacity');",
+              "    pm.expect(error.available_seats).to.equal(1);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject a cancellation without X-User-Id",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" }
+        ],
+        "url": "{{base_url}}/api/me/bookings/{{booking_id}}/cancel/"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Reject a cancellation without X-User-Id\", function () {",
+              "    pm.response.to.have.status(400);",
+              "    pm.expect(pm.response.json()).to.have.property('X-User-Id');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Return 404 when another user tries to cancel the booking",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "X-User-Id", "value": "{{other_user_id}}" }
+        ],
+        "url": "{{base_url}}/api/me/bookings/{{booking_id}}/cancel/"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Return 404 when another user tries to cancel the booking\", function () {",
+              "    pm.response.to.have.status(404);",
+              "    pm.expect(pm.response.json().detail).to.equal('Booking not found.');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Return 404 for an unknown booking",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "X-User-Id", "value": "{{user_id}}" }
+        ],
+        "url": "{{base_url}}/api/me/bookings/0/cancel/"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Return 404 for an unknown booking\", function () {",
+              "    pm.response.to.have.status(404);",
+              "    pm.expect(pm.response.json().detail).to.equal('Booking not found.');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Cancel the booking",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "X-User-Id", "value": "{{user_id}}" }
+        ],
+        "url": "{{base_url}}/api/me/bookings/{{booking_id}}/cancel/"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('The original booking is cancelled', function () {",
+              "    pm.response.to.have.status(200);",
+              "    const booking = pm.response.json();",
+              "    pm.expect(String(booking.id)).to.equal(pm.collectionVariables.get('booking_id'));",
+              "    pm.expect(String(booking.event_id)).to.equal(pm.collectionVariables.get('event_id'));",
+              "    pm.expect(booking.quantity).to.equal(2);",
+              "    pm.expect(booking.status).to.equal('CANCELLED');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Book two seats after cancellation",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-User-Id", "value": "{{user_id}}" }
+        ],
+        "url": "{{base_url}}/api/events/{{event_id}}/bookings/",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"quantity\": 2\n}",
+          "options": { "raw": { "language": "json" } }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('The released seats can be booked again', function () {",
+              "    pm.response.to.have.status(201);",
+              "    const booking = pm.response.json();",
+              "    pm.expect(Number.isInteger(booking.id) && booking.id > 0).to.equal(true);",
+              "    pm.expect(String(booking.id)).not.to.equal(pm.collectionVariables.get('booking_id'));",
+              "    pm.expect(String(booking.event_id)).to.equal(pm.collectionVariables.get('event_id'));",
+              "    pm.expect(booking.quantity).to.equal(2);",
+              "    pm.expect(booking.status).to.equal('CONFIRMED');",
+              "    pm.collectionVariables.set('replacement_booking_id', String(booking.id));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Repeat the cancellation after rebooking",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "X-User-Id", "value": "{{user_id}}" }
+        ],
+        "url": "{{base_url}}/api/me/bookings/{{booking_id}}/cancel/"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Repeat the cancellation after rebooking\", function () {",
+              "    pm.response.to.have.status(200);",
+              "    const booking = pm.response.json();",
+              "    pm.expect(String(booking.id)).to.equal(pm.collectionVariables.get('booking_id'));",
+              "    pm.expect(String(booking.event_id)).to.equal(pm.collectionVariables.get('event_id'));",
+              "    pm.expect(booking.quantity).to.equal(2);",
+              "    pm.expect(booking.status).to.equal('CANCELLED');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "List my bookings on page one",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "X-User-Id", "value": "{{user_id}}" }
+        ],
+        "url": "{{base_url}}/api/me/bookings/?page=1"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('History lists the confirmed replacement first and includes event details', function () {",
+              "    pm.response.to.have.status(200);",
+              "    const history = pm.response.json();",
+              "    pm.expect(history.count).to.equal(2);",
+              "    pm.expect(history.next).to.equal(null);",
+              "    pm.expect(history.previous).to.equal(null);",
+              "    pm.expect(history.results.map(booking => String(booking.id))).to.deep.equal([",
+              "        pm.collectionVariables.get('replacement_booking_id'),",
+              "        pm.collectionVariables.get('booking_id')",
+              "    ]);",
+              "    pm.expect(history.results.map(booking => booking.status)).to.deep.equal(['CONFIRMED', 'CANCELLED']);",
+              "    history.results.forEach(function (booking) {",
+              "        pm.expect(String(booking.event_id)).to.equal(pm.collectionVariables.get('event_id'));",
+              "        pm.expect(booking.event_name).to.equal('Postman booking demo');",
+              "        pm.expect(booking.event_starts_at).to.equal('2099-06-15T18:00:00Z');",
+              "    });",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Return an empty history for the other user",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "X-User-Id", "value": "{{other_user_id}}" }
+        ],
+        "url": "{{base_url}}/api/me/bookings/"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Return an empty history for the other user\", function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(pm.response.json()).to.deep.equal({ count: 0, next: null, previous: null, results: [] });",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject history with an invalid X-User-Id",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "X-User-Id", "value": "invalid user" }
+        ],
+        "url": "{{base_url}}/api/me/bookings/"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Reject history with an invalid X-User-Id\", function () {",
+              "    pm.response.to.have.status(400);",
+              "    pm.expect(pm.response.json()).to.have.property('X-User-Id');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Return 404 for a history page beyond the last page",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "X-User-Id", "value": "{{user_id}}" }
+        ],
+        "url": "{{base_url}}/api/me/bookings/?page=2"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Return 404 for a history page beyond the last page\", function () {",
+              "    pm.response.to.have.status(404);",
+              "    pm.expect(pm.response.json()).to.have.property('detail');",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
