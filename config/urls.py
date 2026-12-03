@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import include, path
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
@@ -10,4 +10,5 @@ def health(request):
 
 urlpatterns = [
     path("api/health/", health, name="health"),
+    path("api/", include("booking.urls")),
 ]

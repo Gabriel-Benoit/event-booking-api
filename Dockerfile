@@ -11,6 +11,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN adduser --disabled-password --gecos "" django
 COPY manage.py .
 COPY config/ config/
+COPY account/ account/
+COPY booking/ booking/
+COPY data/ data/
 
 USER django
 
